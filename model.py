@@ -19,6 +19,7 @@ config = {}
 n_word = 0
 n_char = 0
 n_feat = 0
+n_cols = 0
 word_index = {}
 char_index = {}
 idf = np.zeros(0)
@@ -76,26 +77,27 @@ def read_vocab(path, expected):
     return {line.rstrip("\r"): i for i, line in enumerate(lines)}
 
 
-def load_model(model_dir="model"):
-    global meta, info, labels, config, n_word, n_char, n_feat
+def load_model(model_dir="model", model_id=None):
+    global meta, info, labels, config, n_word, n_char, n_feat, n_cols
     global word_index, char_index, idf, coef, offset, temperature, char_cache, loaded_key
-    key = str(model_dir)
+    key = (str(model_dir), model_id)
     if loaded_key == key and info is not None:
         return info
     base = Path(model_dir)
     meta = json.loads((base / "meta.json").read_text(encoding="utf-8"))
-    info = next(entry for entry in meta["models"] if entry["id"] == "svm")
+    info = next(entry for entry in meta["models"] if entry["id"] == (model_id or meta["default_model"]))
     labels = list(meta["labels"])
     config = meta["config"]
     n_word = meta["n_word"]
     n_char = meta["n_char"]
     n_feat = n_word + n_char
+    n_cols = info["n_cols"]
     word_index = read_vocab(base / "vocab_word.txt", n_word)
     char_index = read_vocab(base / "vocab_char.txt", n_char)
     idf = np.fromfile(base / "idf.f32", dtype="<f4").astype(np.float64)
     if len(idf) != n_feat:
         raise ValueError(f"idf.f32: {len(idf)} nilai, harusnya {n_feat}")
-    coef = np.fromfile(base / "coef_svm.f32", dtype="<f4").reshape(len(labels), n_feat).astype(np.float64)
+    coef = np.fromfile(base / f"coef_{info['id']}.f32", dtype="<f4").reshape(len(labels), n_cols).astype(np.float64)
     offset = np.asarray(info["intercept"], dtype=np.float64) + np.asarray(info["bias"], dtype=np.float64)
     temperature = float(info["temperature"])
     char_cache = {}
@@ -165,6 +167,11 @@ def predict_reviews(texts):
     group = row * 2 + (col >= n_word)
     norm = np.sqrt(np.bincount(group, weights=val * val, minlength=2 * n))
     val = val / norm[group]
+
+    keep = col < n_cols
+    row = row[keep]
+    col = col[keep]
+    val = val[keep]
 
     weight = coef[:, col]
     scores = offset[:, None] + np.stack([np.bincount(row, weights=weight[k] * val, minlength=n) for k in range(len(labels))])
