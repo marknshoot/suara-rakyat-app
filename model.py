@@ -105,7 +105,7 @@ def load_model(model_dir="model", model_id=None):
     return info
 
 
-def word_features(toks, first_tok, occ):
+def word_features(toks, first_tok, occ, cols, owners):
     grams = word_ngrams(toks, config["word_ngram_max"])
     g = 0
     for n in range(1, config["word_ngram_max"] + 1):
@@ -114,6 +114,8 @@ def word_features(toks, first_tok, occ):
             g += 1
             if col is not None:
                 occ.append((col, first_tok + i))
+                cols.extend([col] * n)
+                owners.extend(range(first_tok + i, first_tok + i + n))
 
 
 def char_features(tok):
@@ -147,9 +149,13 @@ def predict_reviews(texts):
     tok_row = np.repeat(np.arange(n), np.diff(tok_start))
 
     word_occ = []
+    word_cols = []
+    word_owner = []
     for row, toks in enumerate(toks_all):
-        word_features(toks, int(tok_start[row]), word_occ)
+        word_features(toks, int(tok_start[row]), word_occ, word_cols, word_owner)
     word_occ_a = np.asarray(word_occ, dtype=np.int64).reshape(-1, 2)
+    word_cols_a = np.asarray(word_cols, dtype=np.int64)
+    word_owner_a = np.asarray(word_owner, dtype=np.int64)
     if config["use_char"] and n_tok:
         per_tok = [char_features(tok) for toks in toks_all for tok in toks]
         char_cols = np.concatenate(per_tok)
@@ -169,6 +175,7 @@ def predict_reviews(texts):
     val = val / norm[group]
 
     keep = col < n_cols
+    cell = cell[keep]
     row = row[keep]
     col = col[keep]
     val = val[keep]
@@ -180,8 +187,22 @@ def predict_reviews(texts):
     prob /= prob.sum(axis=0)
     best = prob.argmax(axis=0)
 
+    k = len(labels)
+    best_weight = weight[best[row], np.arange(len(col))]
+    push = (best_weight - (weight.sum(axis=0) - best_weight) / (k - 1)) * val
+    col_all = np.concatenate([word_cols_a, char_cols])
+    owner_all = np.concatenate([word_owner_a, char_owner])
+    used = col_all < n_cols
+    span = max(n_tok, 1)
+    pair, _ = unique_counts((tok_row[owner_all[used]] * n_feat + col_all[used]) * span + owner_all[used])
+    pair_owner = pair % span
+    pos = np.searchsorted(cell, pair // span)
+    n_owner = np.bincount(pos, minlength=len(cell))
+    contrib = np.bincount(pair_owner, weights=push[pos] / n_owner[pos], minlength=n_tok)
+
     out = []
-    for i in range(n):
+    for i, toks in enumerate(toks_all):
+        weights = contrib[tok_start[i] : tok_start[i + 1]].tolist()
         probs = tuple(float(x) for x in prob[:, i])
-        out.append({"label": labels[best[i]], "confidence": probs[best[i]], "probs": probs})
+        out.append({"label": labels[best[i]], "confidence": probs[best[i]], "probs": probs, "tokens": tuple(zip(toks, weights))})
     return out
