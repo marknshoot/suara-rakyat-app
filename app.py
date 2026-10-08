@@ -1,11 +1,16 @@
+from collections import defaultdict
 from datetime import datetime, timedelta
 
+import altair as alt
+import pandas as pd
 import streamlit as st
 
 import model
 import scraper
 
+colors = {"Negatif": "#c0392b", "Netral": "#8a8f98", "Positif": "#2e8b57"}
 label_id = {"negative": "Negatif", "neutral": "Netral", "positive": "Positif"}
+generic_words = {"tidak", "aplikasi", "aplikasinya", "sangat", "yang", "dan", "ini", "itu", "saya", "nya", "aja", "juga", "untuk", "dengan", "sudah", "lagi", "jadi", "kok", "sih"}
 
 
 def format_number(value):
@@ -36,6 +41,27 @@ def star_agreement(frame):
     if frame.empty:
         return None
     return float((frame["score"].map(star_label) == frame["label"]).mean())
+
+
+def top_words(preds, label, n=10):
+    score = defaultdict(float)
+    docs = defaultdict(int)
+    n_label = 0
+    for p in preds:
+        if p["label"] != label:
+            continue
+        n_label += 1
+        seen = set()
+        for tok, weight in p["tokens"]:
+            if weight <= 0 or len(tok) < 3 or tok.isdigit() or tok in generic_words:
+                continue
+            score[tok] += weight
+            if tok not in seen:
+                docs[tok] += 1
+                seen.add(tok)
+    rows = [(tok, value, docs[tok]) for tok, value in score.items() if docs[tok] >= 2 or n_label < 20]
+    rows.sort(key=lambda item: -item[1])
+    return pd.DataFrame(rows[:n], columns=["kata", "skor", "ulasan"])
 
 
 def run_search(app_id, start, end):
@@ -89,6 +115,26 @@ def show_dashboard(hasil):
             f"Nada hasil model sama dengan nada dari bintang pada {format_percent(agree)} ulasan. "
             "Bintang hanya pembanding, karena isi tulisan tidak selalu sejalan dengan bintangnya."
         )
+
+    st.markdown("#### Kata yang paling menentukan")
+    c1, c2 = st.columns(2)
+    for col, label in ((c1, "negative"), (c2, "positive")):
+        words = top_words(hasil["preds"], label)
+        col.markdown(f"**Mendorong ke {label_id[label].lower()}**")
+        if words.empty:
+            col.caption("Belum ada ulasan dengan nada ini.")
+            continue
+        bars = (
+            alt.Chart(words)
+            .mark_bar(color=colors[label_id[label]])
+            .encode(
+                x=alt.X("skor:Q", title="Seberapa kuat mendorong", axis=alt.Axis(labels=False)),
+                y=alt.Y("kata:N", sort="-x", title=None),
+                tooltip=["kata:N", alt.Tooltip("ulasan:Q", title="Muncul di ulasan")],
+            )
+            .properties(height=28 * len(words))
+        )
+        col.altair_chart(bars, width="stretch")
 
 
 def main():
