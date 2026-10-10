@@ -43,6 +43,20 @@ def star_agreement(frame):
     return float((frame["score"].map(star_label) == frame["label"]).mean())
 
 
+def is_weekly(frame):
+    return not frame.empty and (frame["at"].max() - frame["at"].min()).days > 62
+
+
+def trend_table(frame):
+    if frame.empty:
+        return pd.DataFrame(columns=["periode", "nada", "jumlah"])
+    freq = "W-SUN" if is_weekly(frame) else "D"
+    periode = frame["at"].dt.tz_localize(None).dt.to_period(freq).dt.start_time
+    grouped = frame.assign(periode=periode).groupby(["periode", "label"]).size().rename("jumlah").reset_index()
+    grouped["nada"] = grouped["label"].map(label_id)
+    return grouped[["periode", "nada", "jumlah"]]
+
+
 def top_words(preds, label, n=10):
     score = defaultdict(float)
     docs = defaultdict(int)
@@ -115,6 +129,26 @@ def show_dashboard(hasil):
             f"Nada hasil model sama dengan nada dari bintang pada {format_percent(agree)} ulasan. "
             "Bintang hanya pembanding, karena isi tulisan tidak selalu sejalan dengan bintangnya."
         )
+
+    trend = trend_table(frame)
+    weekly = is_weekly(frame)
+    trend["label"] = trend["periode"].dt.strftime("%d/%m/%y" if weekly else "%d/%m")
+    order = trend.sort_values("periode")["label"].unique().tolist()
+    scale = alt.Scale(domain=list(colors), range=list(colors.values()))
+    chart = (
+        alt.Chart(trend)
+        .mark_bar()
+        .encode(
+            x=alt.X("label:O", sort=order, title="Minggu mulai tanggal" if weekly else "Tanggal", axis=alt.Axis(labelAngle=-45 if len(order) > 14 else 0)),
+            y=alt.Y("jumlah:Q", title="Jumlah ulasan"),
+            color=alt.Color("nada:N", scale=scale, legend=alt.Legend(title=None, orient="top")),
+            order=alt.Order("nada:N", sort="ascending"),
+            tooltip=[alt.Tooltip("label:O", title="Periode"), "nada:N", "jumlah:Q"],
+        )
+        .properties(height=280)
+    )
+    st.markdown("#### Tren nada ulasan")
+    st.altair_chart(chart, width="stretch")
 
     st.markdown("#### Kata yang paling menentukan")
     c1, c2 = st.columns(2)
