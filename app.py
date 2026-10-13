@@ -78,6 +78,21 @@ def top_words(preds, label, n=10):
     return pd.DataFrame(rows[:n], columns=["kata", "skor", "ulasan"])
 
 
+def review_table(frame, label=None):
+    rows = frame if label is None else frame[frame["label"] == label]
+    return pd.DataFrame(
+        {
+            "tanggal": rows["at"].dt.strftime("%Y-%m-%d %H:%M"),
+            "bintang": rows["score"],
+            "nada": rows["label"].map(label_id),
+            "keyakinan": rows["confidence"].round(3),
+            "disukai": rows["thumbs_up"],
+            "dibalas": rows["replied"].map({True: "sudah", False: "belum"}),
+            "ulasan": rows["content"],
+        }
+    )
+
+
 def run_search(app_id, start, end):
     try:
         info = scraper.app_info(app_id)
@@ -169,6 +184,34 @@ def show_dashboard(hasil):
             .properties(height=28 * len(words))
         )
         col.altair_chart(bars, width="stretch")
+
+    st.markdown("#### Daftar ulasan")
+    f1, f2 = st.columns([3, 2])
+    choice = f1.radio("Nada", ["Negatif", "Netral", "Positif", "Semua"], horizontal=True)
+    order_by = f2.selectbox("Urutkan", ["Terbaru", "Paling banyak disukai", "Keyakinan tertinggi"])
+    label = None if choice == "Semua" else {value: key for key, value in label_id.items()}[choice]
+    table = review_table(frame, label)
+    if order_by == "Paling banyak disukai":
+        table = table.sort_values("disukai", ascending=False)
+    elif order_by == "Keyakinan tertinggi":
+        table = table.sort_values("keyakinan", ascending=False)
+    table = table.assign(keyakinan=(table["keyakinan"] * 100).round().astype("Int64"))
+    st.caption(f"{format_number(len(table))} ulasan")
+    st.dataframe(
+        table,
+        hide_index=True,
+        width="stretch",
+        height=420,
+        column_config={
+            "tanggal": st.column_config.TextColumn("Tanggal", width="small"),
+            "bintang": st.column_config.NumberColumn("Bintang", format="%d ⭐", width="small"),
+            "nada": st.column_config.TextColumn("Nada", width="small"),
+            "keyakinan": st.column_config.NumberColumn("Keyakinan", format="%d%%", width="small"),
+            "disukai": st.column_config.NumberColumn("Disukai", help="Jumlah pengguna yang menandai ulasan ini membantu", width="small"),
+            "dibalas": st.column_config.TextColumn("Dibalas", help="Sudah dibalas pengembang aplikasi atau belum", width="small"),
+            "ulasan": st.column_config.TextColumn("Ulasan", width="large"),
+        },
+    )
 
 
 def main():
