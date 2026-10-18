@@ -93,6 +93,10 @@ def review_table(frame, label=None):
     )
 
 
+def reviews_csv(frame):
+    return review_table(frame).to_csv(index=False).encode("utf-8-sig")
+
+
 def run_search(app_id, start, end):
     try:
         info = scraper.app_info(app_id)
@@ -211,6 +215,12 @@ def show_dashboard(hasil):
             "dibalas": st.column_config.TextColumn("Dibalas", help="Sudah dibalas pengembang aplikasi atau belum", width="small"),
             "ulasan": st.column_config.TextColumn("Ulasan", width="large"),
         },
+    )
+    st.download_button(
+        "Unduh semua hasil (CSV)",
+        reviews_csv(frame),
+        file_name=f"suara-rakyat_{hasil['app_id']}_{hasil['start']:%Y%m%d}-{hasil['end']:%Y%m%d}.csv",
+        mime="text/csv",
     )
 
 
