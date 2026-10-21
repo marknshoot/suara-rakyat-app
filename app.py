@@ -106,16 +106,17 @@ def run_search(app_id, start, end):
     if info is None:
         st.error(f"Application ID `{app_id}` tidak ditemukan di Google Play Indonesia. Cek lagi ejaannya.")
         return
-    reviews = scraper.fetch_reviews(app_id, start, end)
-    st.write(f"Membaca nada {format_number(len(reviews))} ulasan...")
+    result = scraper.fetch_reviews(app_id, start, end)
+    st.write(f"Membaca nada {format_number(len(result['reviews']))} ulasan...")
     model.load_model()
-    preds = model.predict_reviews(reviews["content"].tolist())
+    preds = model.predict_reviews(result["reviews"]["content"].tolist())
     st.session_state["hasil"] = {
         "info": info,
         "app_id": app_id,
         "start": start,
         "end": end,
-        "frame": prepare_reviews(reviews, preds),
+        "res": result,
+        "frame": prepare_reviews(result["reviews"], preds),
         "preds": preds,
         "taken_at": datetime.now(scraper.wib),
     }
@@ -123,11 +124,18 @@ def run_search(app_id, start, end):
 
 def show_dashboard(hasil):
     frame = hasil["frame"]
+    result = hasil["res"]
     st.subheader(hasil["info"]["title"])
     st.caption(
         f"{hasil['info']['developer']} · `{hasil['app_id']}` · ulasan {hasil['start']:%d/%m/%Y} sampai {hasil['end']:%d/%m/%Y} · "
         f"diambil {hasil['taken_at']:%d/%m/%Y %H:%M} WIB"
     )
+    if result["hit_limit"]:
+        st.warning(
+            f"Pencarian dibatasi {format_number(result['fetched'])} ulasan terbaru. Ulasan tertua yang terambil bertanggal "
+            f"{result['oldest_seen']:%d/%m/%Y}, jadi ulasan sebelum tanggal itu belum terbaca. Persempit rentang tanggal "
+            "supaya semua ulasan masuk."
+        )
     if frame.empty:
         st.info(
             "Tidak ada ulasan di rentang tanggal ini. Kalau rentangnya baru saja dan aplikasinya ramai, "
@@ -254,7 +262,7 @@ def main():
     with st.expander("Cara kerja dan batasan"):
         st.markdown(
             f"""
-- Ulasan diambil dari Google Play Indonesia lewat library `google-play-scraper`.
+- Ulasan diambil dari Google Play Indonesia lewat library `google-play-scraper`, paling banyak {format_number(scraper.max_fetch)} ulasan terbaru per pencarian.
 - Nada dibaca oleh model **Linear SVM** yang dilatih dari 617.722 ulasan dataset IGAR (2012 sampai 2023). Di data uji, macro-F1 0,668 dan akurasi 82,7%.
 - Model membaca pola kata, bukan maksud. Sarkasme dan kalimat yang mencampur pujian dan keluhan bisa terbaca salah. Kelas netral paling sulit dibaca.
 - Model dilatih dari ulasan sampai 2023, jadi istilah atau fitur aplikasi yang baru muncul sesudahnya bisa belum dikenali.
