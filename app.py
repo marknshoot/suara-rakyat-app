@@ -25,12 +25,21 @@ def prepare_reviews(reviews, preds):
     frame = reviews.copy()
     frame["label"] = [p["label"] for p in preds]
     frame["confidence"] = [p["confidence"] for p in preds]
+    frame["content"] = frame["content"].map(model.mask_personal)
     return frame
 
 
+def readable(frame):
+    return frame[frame["label"].notna()]
+
+
 def label_counts(frame):
-    counts = frame["label"].value_counts()
+    counts = readable(frame)["label"].value_counts()
     return {label: int(counts.get(label, 0)) for label in model.labels}
+
+
+def unreadable_count(frame):
+    return int(frame["label"].isna().sum())
 
 
 def star_label(score):
@@ -38,21 +47,24 @@ def star_label(score):
 
 
 def star_agreement(frame):
-    if frame.empty:
+    rows = readable(frame)
+    if rows.empty:
         return None
-    return float((frame["score"].map(star_label) == frame["label"]).mean())
+    return float((rows["score"].map(star_label) == rows["label"]).mean())
 
 
 def is_weekly(frame):
-    return not frame.empty and (frame["at"].max() - frame["at"].min()).days > 62
+    rows = readable(frame)
+    return not rows.empty and (rows["at"].max() - rows["at"].min()).days > 62
 
 
 def trend_table(frame):
-    if frame.empty:
+    rows = readable(frame)
+    if rows.empty:
         return pd.DataFrame(columns=["periode", "nada", "jumlah"])
     freq = "W-SUN" if is_weekly(frame) else "D"
-    periode = frame["at"].dt.tz_localize(None).dt.to_period(freq).dt.start_time
-    grouped = frame.assign(periode=periode).groupby(["periode", "label"]).size().rename("jumlah").reset_index()
+    periode = rows["at"].dt.tz_localize(None).dt.to_period(freq).dt.start_time
+    grouped = rows.assign(periode=periode).groupby(["periode", "label"]).size().rename("jumlah").reset_index()
     grouped["nada"] = grouped["label"].map(label_id)
     return grouped[["periode", "nada", "jumlah"]]
 
@@ -84,7 +96,7 @@ def review_table(frame, label=None):
         {
             "tanggal": rows["at"].dt.strftime("%Y-%m-%d %H:%M"),
             "bintang": rows["score"],
-            "nada": rows["label"].map(label_id),
+            "nada": rows["label"].map(label_id).fillna("Tidak terbaca"),
             "keyakinan": rows["confidence"].round(3),
             "disukai": rows["thumbs_up"],
             "dibalas": rows["replied"].map({True: "sudah", False: "belum"}),
@@ -147,6 +159,8 @@ def show_dashboard(hasil):
     total = sum(counts.values())
     cols = st.columns(4)
     cols[0].metric("Ulasan dibaca", format_number(total))
+    if unreadable_count(frame):
+        cols[0].caption(f"{unreadable_count(frame)} ulasan tidak terbaca (tanpa kata yang dikenali)")
     for col, label in zip(cols[1:], model.labels):
         col.metric(label_id[label], format_percent(counts[label] / total) if total else "0%")
         col.caption(f"{format_number(counts[label])} ulasan")
@@ -266,7 +280,7 @@ def main():
 - Nada dibaca oleh model **Linear SVM** yang dilatih dari 617.722 ulasan dataset IGAR (2012 sampai 2023). Di data uji, macro-F1 0,668 dan akurasi 82,7%.
 - Model membaca pola kata, bukan maksud. Sarkasme dan kalimat yang mencampur pujian dan keluhan bisa terbaca salah. Kelas netral paling sulit dibaca.
 - Model dilatih dari ulasan sampai 2023, jadi istilah atau fitur aplikasi yang baru muncul sesudahnya bisa belum dikenali.
-- Nama dan foto pengulas tidak diambil. Hasil tidak disimpan di server dan hilang saat halaman ditutup.
+- Nama dan foto pengulas tidak diambil. Deret angka panjang (misalnya NIK atau nomor HP) dan email disamarkan. Hasil tidak disimpan di server dan hilang saat halaman ditutup.
 """
         )
 

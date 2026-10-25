@@ -9,6 +9,8 @@ slang_path = Path(__file__).with_name("slang_id.json")
 url_re = re.compile(r"(https?://\S+|www\.\S+)")
 repeat_re = re.compile(r"(.)\1{2,}")
 token_re = re.compile(r"[a-z0-9]+|[☀-➿\U0001f300-\U0001faff]")
+digits_re = re.compile(r"\d{6,}")
+email_re = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 
 slang = json.loads(slang_path.read_text(encoding="utf-8"))
 
@@ -66,6 +68,10 @@ def char_ngrams(toks, n_min=2, n_max=5):
                 break
             feats.extend(wrapped[i : i + n] for i in range(length - n + 1))
     return feats
+
+
+def mask_personal(text):
+    return digits_re.sub("[angka]", email_re.sub("[email]", text))
 
 
 def read_vocab(path, expected):
@@ -186,6 +192,7 @@ def predict_reviews(texts):
     prob = np.exp(z - z.max(axis=0))
     prob /= prob.sum(axis=0)
     best = prob.argmax(axis=0)
+    has_feat = np.bincount(row, minlength=n) > 0
 
     k = len(labels)
     best_weight = weight[best[row], np.arange(len(col))]
@@ -203,6 +210,9 @@ def predict_reviews(texts):
     out = []
     for i, toks in enumerate(toks_all):
         weights = contrib[tok_start[i] : tok_start[i + 1]].tolist()
+        if not has_feat[i]:
+            out.append({"label": None, "confidence": None, "probs": None, "tokens": tuple((tok, 0.0) for tok in toks)})
+            continue
         probs = tuple(float(x) for x in prob[:, i])
         out.append({"label": labels[best[i]], "confidence": probs[best[i]], "probs": probs, "tokens": tuple(zip(toks, weights))})
     return out
