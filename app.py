@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -8,9 +9,25 @@ import streamlit as st
 import model
 import scraper
 
+other_app = "Aplikasi lain (isi application ID)"
 colors = {"Negatif": "#c0392b", "Netral": "#8a8f98", "Positif": "#2e8b57"}
+app_id_re = re.compile(r"^[A-Za-z][\w]*(\.[\w]+)+$")
 label_id = {"negative": "Negatif", "neutral": "Netral", "positive": "Positif"}
 generic_words = {"tidak", "aplikasi", "aplikasinya", "sangat", "yang", "dan", "ini", "itu", "saya", "nya", "aja", "juga", "untuk", "dengan", "sudah", "lagi", "jadi", "kok", "sih"}
+
+apps = {
+    "Mobile JKN (BPJS Kesehatan)": "app.bpjs.mobile",
+    "JMO (BPJS Ketenagakerjaan)": "com.bpjstku",
+    "SATUSEHAT Mobile (Kemenkes)": "com.telkom.tracencare",
+    "MyPertamina (Pertamina)": "com.dafturn.mypertamina",
+    "Access by KAI (KAI)": "com.kai.kaiticketing",
+    "Info BMKG (BMKG)": "com.Info_BMKG",
+}
+
+
+def parse_app_id(raw):
+    found = re.search(r"[?&]id=([\w.]+)", raw)
+    return (found.group(1) if found else raw).strip()
 
 
 def format_number(value):
@@ -250,25 +267,31 @@ def main():
     st.set_page_config(page_title="Suara Rakyat: Pantau Ulasan", page_icon="📣", layout="wide")
     st.title("📣 Suara Rakyat")
     st.markdown(
-        "Dashboard pemantauan ulasan aplikasi layanan publik. Tentukan aplikasi dan rentang tanggal, "
+        "Dashboard pemantauan ulasan aplikasi layanan publik. Pilih aplikasi dan rentang tanggal, "
         "sistem mengambil ulasannya dari Google Play lalu membaca nadanya: **negatif**, **netral**, atau **positif**."
     )
 
     today = datetime.now(scraper.wib).date()
     c1, c2, c3 = st.columns([2, 1, 1])
-    raw_id = c1.text_input(
-        "Application ID",
-        placeholder="contoh: com.bpjstku",
-        help="Bagian setelah id= di alamat Google Play aplikasinya.",
-    )
+    choice = c1.selectbox("Aplikasi", [*apps, other_app])
     start = c2.date_input("Start date", value=today - timedelta(days=6), max_value=today, format="DD/MM/YYYY")
     end = c3.date_input("End date", value=today, max_value=today, format="DD/MM/YYYY")
+    raw_id = ""
+    if choice == other_app:
+        raw_id = st.text_input(
+            "Application ID",
+            placeholder="contoh: com.bpjstku",
+            help="Bagian setelah id= di alamat Google Play aplikasinya. Boleh juga tempel alamat lengkapnya.",
+        )
 
     if st.button("Ambil dan baca ulasan", type="primary"):
+        app_id = apps.get(choice) or parse_app_id(raw_id)
         if start > end:
             st.error("Start date harus sama dengan atau sebelum end date.")
+        elif not app_id_re.match(app_id):
+            st.error("Isi application ID yang valid, misalnya `com.bpjstku`.")
         else:
-            run_search(raw_id, start, end)
+            run_search(app_id, start, end)
 
     if "hasil" in st.session_state:
         show_dashboard(st.session_state["hasil"])
