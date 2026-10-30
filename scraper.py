@@ -24,7 +24,9 @@ def app_info(app_id):
     return {"title": data["title"], "developer": data["developer"], "icon": data.get("icon"), "reviews": data.get("reviews")}
 
 
-def fetch_reviews(app_id, start, end):
+def fetch_reviews(app_id, start, end, on_progress=None, page_fetcher=None, limit=None):
+    cap = max_fetch if limit is None else limit
+    getter = page_fetcher or fetch_page
     start_dt = datetime.combine(start, time.min, wib)
     end_dt = datetime.combine(end + timedelta(days=1), time.min, wib)
     rows = []
@@ -32,8 +34,8 @@ def fetch_reviews(app_id, start, end):
     token = None
     oldest = None
     reached_start = False
-    while fetched < max_fetch:
-        page, token = fetch_page(app_id, token)
+    while fetched < cap:
+        page, token = getter(app_id, token)
         if not page:
             reached_start = True
             break
@@ -53,6 +55,8 @@ def fetch_reviews(app_id, start, end):
                         "replied": bool(item.get("replyContent")),
                     }
                 )
+        if on_progress:
+            on_progress(fetched, oldest)
         if (oldest is not None and oldest < start_dt) or token is None:
             reached_start = True
             break
