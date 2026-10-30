@@ -135,10 +135,25 @@ def run_search(app_id, start, end):
     if info is None:
         st.error(f"Application ID `{app_id}` tidak ditemukan di Google Play Indonesia. Cek lagi ejaannya.")
         return
-    result = scraper.fetch_reviews(app_id, start, end)
-    st.write(f"Membaca nada {format_number(len(result['reviews']))} ulasan...")
-    model.load_model()
-    preds = model.predict_reviews(result["reviews"]["content"].tolist())
+    with st.status("Mengambil ulasan dari Google Play...", expanded=True) as status:
+        st.write(f"**{info['title']}** oleh {info['developer']}")
+
+        start_dt = datetime.combine(start, datetime.min.time(), scraper.wib)
+        end_dt = datetime.combine(end + timedelta(days=1), datetime.min.time(), scraper.wib)
+        bar = st.progress(0.0, text="Mengambil halaman pertama...")
+
+        def on_progress(fetched, oldest):
+            covered = (end_dt - oldest) / (end_dt - start_dt) if oldest else 0.0
+            frac = min(1.0, max(0.0, covered, fetched / scraper.max_fetch))
+            tanggal = oldest.strftime("%d/%m/%Y") if oldest else "-"
+            bar.progress(frac, text=f"{format_number(fetched)} ulasan diambil, sudah sampai tanggal {tanggal}")
+
+        result = scraper.fetch_reviews(app_id, start, end, on_progress)
+        st.write(f"Membaca nada {format_number(len(result['reviews']))} ulasan...")
+        model.load_model()
+        preds = model.predict_reviews(result["reviews"]["content"].tolist())
+        status.update(label="Selesai", state="complete", expanded=False)
+
     st.session_state["hasil"] = {
         "info": info,
         "app_id": app_id,
