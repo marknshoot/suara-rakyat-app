@@ -1,12 +1,17 @@
+import json
+import math
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import model
 import scraper
 from app import label_counts, prepare_reviews, review_table, reviews_csv, star_agreement, top_words, trend_table, unreadable_count
-from model import load_model, predict_reviews
+from model import char_ngrams, load_model, predict_reviews, tokens, word_ngrams
 from scraper import fetch_reviews, wib
 
 ANALYSIS_TEXTS = [
@@ -19,6 +24,8 @@ ANALYSIS_TEXTS = [
 ]
 
 APP_TEXTS = ["aplikasi error terus gak bisa login", "mantap sangat membantu", "otp tidak masuk masuk", "terima kasih bagus"]
+
+SAMPLES = json.loads((Path(__file__).with_name("parity_samples.json")).read_text(encoding="utf-8"))
 
 NEWEST = datetime(2026, 10, 16, 12, 0, tzinfo=wib)
 
@@ -73,6 +80,36 @@ def fake_source(n, step_hours=6, page=200):
     return fetch, calls
 
 
+def reference_contributions(text):
+    cfg = model.config
+    toks = tokens(text, cfg["use_slang"])
+    grams = word_ngrams(toks, cfg["word_ngram_max"])
+    owners = [(i,) for i in range(len(toks))] + [(i, i + 1) for i in range(len(toks) - 1)]
+    feats = [(model.word_index.get(g), o) for g, o in zip(grams, owners)]
+    char = [(model.char_index.get(x), (i,)) for i, t in enumerate(toks) for x in char_ngrams([t], cfg["char_min"], cfg["char_max"])]
+    entries = []
+    for block, offset in ((feats, 0), (char, model.n_word)):
+        counts = {}
+        for col, own in block:
+            if col is None:
+                continue
+            e = counts.setdefault(offset + col, [0, set()])
+            e[0] += 1
+            e[1].update(own)
+        vals = {col: (1 + math.log(cnt)) * model.idf[col] for col, (cnt, _) in counts.items()}
+        norm = math.sqrt(sum(v * v for v in vals.values()))
+        entries += [(col, vals[col] / norm, sorted(own)) for col, (_, own) in counts.items() if col < model.n_cols]
+    scores = model.offset + sum(model.coef[:, col] * v for col, v, _ in entries)
+    best = int(np.argmax(scores))
+    contrib = [0.0] * len(toks)
+    for col, v, own in entries:
+        w = model.coef[:, col]
+        push = (w[best] - (w.sum() - w[best]) / 2) * v
+        for o in own:
+            contrib[o] += push / len(own)
+    return contrib
+
+
 @pytest.fixture(scope="module")
 def analysis():
     t0 = datetime(2026, 10, 16, 9, tzinfo=wib)
@@ -107,6 +144,11 @@ def app(monkeypatch):
     at = AppTest.from_file("app.py", default_timeout=120)
     at.seen = seen
     return at.run()
+
+
+@pytest.fixture(scope="module")
+def loaded():
+    return load_model()
 
 
 def test_counts_exclude_unreadable(analysis):
@@ -211,6 +253,54 @@ def test_limit_warning(app, monkeypatch):
     monkeypatch.setattr(scraper, "max_fetch", 1000)
     app.button[0].click().run()
     assert any("dibatasi 1.000 ulasan" in w.value for w in app.warning)
+
+
+def test_parity_with_sklearn():
+    texts = [s["text"] for s in SAMPLES]
+    for model_id in ["svm", "logreg", "nb"]:
+        load_model("model", model_id)
+        preds = predict_reviews(texts)
+        mismatch, max_diff = 0, 0.0
+        for s, got in zip(SAMPLES, preds):
+            exp = s["probs"][model_id]
+            if got["label"] is None:
+                continue
+            max_diff = max(max_diff, max(abs(a - b) for a, b in zip(got["probs"], exp)))
+            mismatch += got["label"] != model.labels[exp.index(max(exp))]
+        print(f"model={model_id} samples={len(SAMPLES)} label_mismatch={mismatch} max_prob_diff={max_diff:.2e}")
+        assert mismatch == 0
+        assert max_diff < 1e-5
+
+
+def test_contributions_match_reference(loaded):
+    texts = [s["text"] for s in SAMPLES[:200]]
+    for text, p in zip(texts, predict_reviews(texts)):
+        if p["label"] is None:
+            continue
+        got = [w for _, w in p["tokens"]]
+        assert np.allclose(got, reference_contributions(text), atol=1e-9), text
+
+
+def test_batch_equals_single(loaded):
+    texts = ["gk bisa login", "", "mantap", "otp tidak masuk masuk masuk"]
+    for single, text in zip(predict_reviews(texts), texts):
+        assert single == predict_reviews([text])[0]
+
+
+def test_unreadable_text_has_no_label(loaded):
+    for text in ["", "   ", "!!! ???", "⭐⭐⭐"]:
+        p = predict_reviews([text])[0]
+        assert p["label"] is None and p["confidence"] is None
+
+
+def test_obvious_examples(loaded):
+    assert predict_reviews(["aplikasi error terus, gak bisa login, otp tidak masuk"])[0]["label"] == "negative"
+    assert predict_reviews(["mantap sangat membantu, terima kasih"])[0]["label"] == "positive"
+
+
+def test_token_contributions_follow_tokens(loaded):
+    p = predict_reviews(["gk bisa login"])[0]
+    assert [t for t, _ in p["tokens"]] == ["tidak", "bisa", "login"]
 
 
 def test_only_reviews_inside_range_are_kept():
