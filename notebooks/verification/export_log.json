@@ -1,0 +1,40 @@
+{
+  "n_word": 254358,
+  "n_char": 89612,
+  "n_features": 343970,
+  "models": [
+    {
+      "id": "svm",
+      "run": "svc_wordchar_C0.1",
+      "n_cols": 343970,
+      "temperature": 0.4333,
+      "fit_seconds": 54.9
+    },
+    {
+      "id": "logreg",
+      "run": "lr_wordchar_C2.0",
+      "n_cols": 343970,
+      "temperature": 0.9672,
+      "fit_seconds": 700.6
+    },
+    {
+      "id": "nb",
+      "run": "mnb_word_a0.1",
+      "n_cols": 254358,
+      "temperature": 1.2743,
+      "fit_seconds": 0.3
+    }
+  ],
+  "parity_samples": 3018,
+  "staged_at": "notebooks/verification/model_export",
+  "files_mb": {
+    "coef_logreg.f32": 4.13,
+    "coef_nb.f32": 3.05,
+    "coef_svm.f32": 4.13,
+    "idf.f32": 1.38,
+    "meta.json": 0.01,
+    "parity_samples.json": 0.68,
+    "vocab_char.txt": 0.48,
+    "vocab_word.txt": 3.11
+  }
+}
