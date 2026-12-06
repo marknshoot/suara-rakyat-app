@@ -1,0 +1,25 @@
+{
+  "different": [
+    "meta.json",
+    "coef_svm.f32",
+    "coef_logreg.f32"
+  ],
+  "timing_only": {},
+  "parity_identical": false,
+  "parity_size": 3018,
+  "parity_detail": {
+    "svm": {
+      "max_abs_prob_diff": 3e-06,
+      "texts_changed": 1446
+    },
+    "logreg": {
+      "max_abs_prob_diff": 0.257039,
+      "texts_changed": 3018
+    },
+    "nb": {
+      "max_abs_prob_diff": 0.0,
+      "texts_changed": 0
+    }
+  },
+  "shipped": false
+}
